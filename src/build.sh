@@ -38,7 +38,34 @@ if [[ -z "$CODENAME" || -z "$DISTRIB" || -z "$RELEASE" ]]; then
     exit 1
 fi
 
+# ── Map runner codename ve codename PPA ho tro ─────────────────────────────
+# GITHUB runner ubuntu-latest hien la Ubuntu 26.04 "resolute", nhung PPA chi
+# phuc vu toi plucky (25.04). Neu giu nguyen, .deb se ten +ubuntu~26.04 va
+# khong codename nao trong conf/distributions nhan -> mat trang.
+# Chi nhung codename PPA co moi duoc build.
+case "$CODENAME" in
+    buster|bullseye|bookworm|trixie|bionic|focal|jammy|noble|oracular|plucky)
+        ;;
+    resolute)
+        echo "::warning::Runner is $CODENAME (Ubuntu $RELEASE) which the PPA does not serve yet; publishing as plucky."
+        CODENAME=plucky
+        PPA_RELEASE=25.04
+        ;;
+    *)
+        echo "::error::Unsupported codename '$CODENAME' (DISTRIB=$DISTRIB RELEASE=$RELEASE)."
+        echo "::error::Supported: buster bullseye bookworm trixie bionic focal jammy noble oracular plucky."
+        exit 1
+        ;;
+esac
+
 echo "DISTRIB=$DISTRIB RELEASE=$RELEASE CODENAME=$CODENAME"
+
+start_group "Install build dependencies"
+export DEBIAN_FRONTEND=noninteractive
+sudo apt-get update -qq
+sudo apt-get install -y --no-install-recommends \
+    build-essential debhelper fakeroot dpkg-dev devscripts gnupg
+end_group
 
 # ── Ghim version theo codename ─────────────────────────────────────────────
 # ĐÂY LÀ ĐIỂM SỬA QUAN TRỌNG.
@@ -56,7 +83,8 @@ echo "DISTRIB=$DISTRIB RELEASE=$RELEASE CODENAME=$CODENAME"
 start_group "Update changelog version"
 base_version=$(head -n 1 "$changelog" | awk '{print $2}' | tr -d '()')
 base_version=${base_version%%+*}
-package_version="${base_version}+${DISTRIB}~${RELEASE}"
+PPA_RELEASE=${PPA_RELEASE:-$RELEASE}
+package_version="${base_version}+${DISTRIB}~${PPA_RELEASE}"
 
 echo "base_version=$base_version package_version=$package_version"
 
@@ -75,13 +103,6 @@ head -n 5 "$changelog"
 end_group
 
 # ── Build ─────────────────────────────────────────────────────────────────
-start_group "Install build dependencies"
-export DEBIAN_FRONTEND=noninteractive
-sudo apt-get update -qq
-sudo apt-get install -y --no-install-recommends \
-    build-essential debhelper fakeroot dpkg-dev devscripts gnupg
-end_group
-
 start_group "GPG/SSH configuration"
 if [[ -n "${GPG_KEY:-}" ]] && ! gpg --list-secret-keys --with-colons 2>/dev/null | grep -q '^sec'; then
     echo "$GPG_KEY====" | tr -d '\n' | fold -w 4 | sed '$ d' | tr -d '\n' | fold -w 76 | base64 -di |
