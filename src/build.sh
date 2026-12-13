@@ -77,9 +77,41 @@ esac
 
 echo "DISTRIB=$DISTRIB RELEASE=$RELEASE CODENAME=$CODENAME"
 
+# ── Distro đã EOL: chuyển sang old-releases ────────────────────────────────
+# oracular (24.10) đã hết vòng đời, archive.ubuntu.com không còn Release nên
+# apt-get update fail:
+#   E: The repository 'http://archive.ubuntu.com/ubuntu oracular Release'
+#      does not have a Release file.
+# Cùng cách xử lý như src/diepxuan/management/src/build.sh: thử archive trước,
+# không 200 thì đổi sang old-releases.ubuntu.com.
+maybe_switch_old_releases() {
+    local code
+    code=$(curl -fs -o /dev/null -w '%{http_code}' \
+        "http://archive.ubuntu.com/ubuntu/dists/$CODENAME/Release" 2>/dev/null || true)
+    if [[ "$code" != "200" ]]; then
+        echo "::warning::archive.ubuntu.com has no Release for $CODENAME (HTTP ${code:-?}); switching to old-releases.ubuntu.com"
+        for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
+            [[ -f "$f" ]] || continue
+            run_as_sudo sed -i \
+                -e 's|http://archive.ubuntu.com/ubuntu|http://old-releases.ubuntu.com/ubuntu|g' \
+                -e 's|http://security.ubuntu.com/ubuntu|http://old-releases.ubuntu.com/ubuntu|g' \
+                "$f" || true
+        done
+        if ls /etc/apt/sources.list.d/*.sources >/dev/null 2>&1; then
+            for f in /etc/apt/sources.list.d/*.sources; do
+                run_as_sudo sed -i \
+                    -e 's|http://archive.ubuntu.com/ubuntu|http://old-releases.ubuntu.com/ubuntu|g' \
+                    -e 's|http://security.ubuntu.com/ubuntu|http://old-releases.ubuntu.com/ubuntu|g' \
+                    "$f" || true
+            done
+        fi
+    fi
+}
+
 start_group "Install build dependencies"
 export DEBIAN_FRONTEND=noninteractive
-run_as_sudo apt-get update -qq
+maybe_switch_old_releases
+run_as_sudo apt-get update -qq || true
 run_as_sudo apt-get install -y --no-install-recommends \
     build-essential debhelper fakeroot dpkg-dev devscripts gnupg
 end_group
