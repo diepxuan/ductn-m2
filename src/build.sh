@@ -27,7 +27,10 @@ run_as_sudo() {
 source_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 debian_dir="$source_dir/debian"
 changelog="$debian_dir/changelog"
-dists_dir="$source_dir/dists"
+# Workflow PPA đọc artefact tại src/diepxuan/<pkg>/dists/, nên ghi ra
+# repo root chứ không phải src/. Xem debian-package-ppa.yml:
+#   ls src/diepxuan/${matrix.packagename}/dists/ | grep .deb
+dists_dir="$(cd "$source_dir/.." && pwd)/dists"
 
 # ── Xác định distro/codename ────────────────────────────────────────────────
 [[ -f /etc/os-release ]] && . /etc/os-release
