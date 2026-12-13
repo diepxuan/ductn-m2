@@ -86,15 +86,27 @@ echo "DISTRIB=$DISTRIB RELEASE=$RELEASE CODENAME=$CODENAME"
 # không 200 thì đổi sang old-releases.ubuntu.com.
 maybe_switch_old_releases() {
     local code
+    # Chỉ áp dụng cho Ubuntu. Debian có old-releases riêng (archive.debian.org)
+    # và cấu hình khác, không xử lý ở đây.
+    if [[ "$DISTRIB" != "ubuntu" ]]; then
+        return 0
+    fi
     # Chỉ chuyển khi probe CHẮC CHẮN thấy distro đã biến mất (404/410).
     # Không có curl, hoặc probe lỗi mạng -> giữ nguyên, vì đổi sai sang
     # old-releases sẽ làm hỏng cả distro còn sống (đã từng xảy ra: noble bị
     # đẩy sang old-releases và mất toàn bộ 7 distro).
-    if ! command -v curl >/dev/null 2>&1; then
-        return 0
+    # ubuntu:* container không có curl; dùng bash /dev/tcp làm probe.
+    if command -v curl >/dev/null 2>&1; then
+        code=$(curl -fs -o /dev/null -w '%{http_code}' \
+            "http://archive.ubuntu.com/ubuntu/dists/$CODENAME/Release" 2>/dev/null || true)
+    else
+        local path="/ubuntu/dists/$CODENAME/Release" status=""
+        status=$( (exec 3<>"/dev/tcp/archive.ubuntu.com/80" &&
+            printf 'HEAD %s HTTP/1.0\r\nHost: archive.ubuntu.com\r\n\r\n' "$path" >&3 &&
+            head -n1 <&3) 2>/dev/null | grep -oE '[0-9]{3}' | head -n1 )
+        # Không lấy được status (mạng lỗi, DNS hỏng) -> giữ nguyên, KHÔNG đổi.
+        code="$status"
     fi
-    code=$(curl -fs -o /dev/null -w '%{http_code}' \
-        "http://archive.ubuntu.com/ubuntu/dists/$CODENAME/Release" 2>/dev/null || true)
     case "$code" in
         404|410) ;;
         *) return 0 ;;
