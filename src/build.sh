@@ -86,25 +86,34 @@ echo "DISTRIB=$DISTRIB RELEASE=$RELEASE CODENAME=$CODENAME"
 # không 200 thì đổi sang old-releases.ubuntu.com.
 maybe_switch_old_releases() {
     local code
+    # Chỉ chuyển khi probe CHẮC CHẮN thấy distro đã biến mất (404/410).
+    # Không có curl, hoặc probe lỗi mạng -> giữ nguyên, vì đổi sai sang
+    # old-releases sẽ làm hỏng cả distro còn sống (đã từng xảy ra: noble bị
+    # đẩy sang old-releases và mất toàn bộ 7 distro).
+    if ! command -v curl >/dev/null 2>&1; then
+        return 0
+    fi
     code=$(curl -fs -o /dev/null -w '%{http_code}' \
         "http://archive.ubuntu.com/ubuntu/dists/$CODENAME/Release" 2>/dev/null || true)
-    if [[ "$code" != "200" ]]; then
-        echo "::warning::archive.ubuntu.com has no Release for $CODENAME (HTTP ${code:-?}); switching to old-releases.ubuntu.com"
-        for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
-            [[ -f "$f" ]] || continue
+    case "$code" in
+        404|410) ;;
+        *) return 0 ;;
+    esac
+    echo "::warning::archive.ubuntu.com has no Release for $CODENAME (HTTP ${code:-?}); switching to old-releases.ubuntu.com"
+    for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
+        [[ -f "$f" ]] || continue
+        run_as_sudo sed -i \
+            -e 's|http://archive.ubuntu.com/ubuntu|http://old-releases.ubuntu.com/ubuntu|g' \
+            -e 's|http://security.ubuntu.com/ubuntu|http://old-releases.ubuntu.com/ubuntu|g' \
+            "$f" || true
+    done
+    if ls /etc/apt/sources.list.d/*.sources >/dev/null 2>&1; then
+        for f in /etc/apt/sources.list.d/*.sources; do
             run_as_sudo sed -i \
                 -e 's|http://archive.ubuntu.com/ubuntu|http://old-releases.ubuntu.com/ubuntu|g' \
                 -e 's|http://security.ubuntu.com/ubuntu|http://old-releases.ubuntu.com/ubuntu|g' \
                 "$f" || true
         done
-        if ls /etc/apt/sources.list.d/*.sources >/dev/null 2>&1; then
-            for f in /etc/apt/sources.list.d/*.sources; do
-                run_as_sudo sed -i \
-                    -e 's|http://archive.ubuntu.com/ubuntu|http://old-releases.ubuntu.com/ubuntu|g' \
-                    -e 's|http://security.ubuntu.com/ubuntu|http://old-releases.ubuntu.com/ubuntu|g' \
-                    "$f" || true
-            done
-        fi
     fi
 }
 
