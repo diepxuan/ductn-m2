@@ -120,16 +120,32 @@ end_group
 
 # ── Build ─────────────────────────────────────────────────────────────────
 start_group "GPG/SSH configuration"
-if [[ -n "${GPG_KEY:-}" ]] && ! gpg --list-secret-keys --with-colons 2>/dev/null | grep -q '^sec'; then
+if ! gpg --list-keys --with-colons 2>/dev/null | grep -q 'fpr'; then
     echo "$GPG_KEY====" | tr -d '\n' | fold -w 4 | sed '$ d' | tr -d '\n' | fold -w 76 | base64 -di |
         gpg --batch --import || error "GPG import failed"
 fi
+
+# Key ký PPA đã hết hạn (expired 2025-03-12). dpkg-buildpackage --force-sign sẽ
+# chết với "key is not signature-capable", chặn toàn bộ build. Gia hạn về vô
+# hạn cho bản build trong CI — đây là pattern của diepxuan/diepxuan-archive-keyring.
+KEYS=$(gpg --list-secret-keys --keyid-format=long 2>/dev/null | awk '/sec/{print $2}' | cut -d'/' -f2)
+for KEY in $KEYS; do
+    for script in "key 1\nexpire\n0\nsave" "expire\n0\nsave" "trust\n5\nsave"; do
+        printf '%b\n' "$script" | gpg --batch --command-fd 0 --edit-key "$KEY" >/dev/null 2>&1 || true
+    done
+done
+
 gpg --list-secret-keys --keyid-format=long || true
+if gpg --list-secret-keys --with-colons 2>/dev/null | grep -q '^sec'; then
+    DEB_SIGN_KEYID=$(gpg --list-keys --with-colons --fingerprint 2>/dev/null | awk -F: '/^fpr:/{print $10; exit}')
+    export DEB_SIGN_KEYID
+fi
 end_group
 
 start_group "Build binary and source package"
 cd "$source_dir"
-# --force-sign cần key; nếu không có key thì build không ký để vẫn ra .deb.
+# --force-sign cần key đã gia hạn ở bước GPG phía trên. Nếu vẫn không có key
+# thì build không ký để vẫn ra .deb (reprepro includedeb không bắt buộc chữ ký).
 if gpg --list-secret-keys --with-colons 2>/dev/null | grep -q '^sec'; then
     dpkg-buildpackage --force-sign || dpkg-buildpackage --force-sign -d
     dpkg-buildpackage --force-sign -S || dpkg-buildpackage --force-sign -S -d
