@@ -10,6 +10,20 @@ error() { echo "::error::$*"; }
 start_group() { echo "::group::$*"; }
 end_group() { echo "::endgroup::"; }
 
+# Chạy lệnh với quyền root khi cần. Trong Docker (ubuntu:*) process đã là root
+# nên bỏ sudo; trên runner GitHub thì user là "runner" nên cần sudo.
+# Đây là pattern dùng chung của các repo diepxuan/*.
+run_as_sudo() {
+    local _sudo=sudo
+    command -v sudo >/dev/null 2>&1 || _sudo=''
+    echo "Running as sudo: $*"
+    if [[ $EUID -ne 0 ]]; then
+        $_sudo "$@"
+    else
+        "$@"
+    fi
+}
+
 source_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 debian_dir="$source_dir/debian"
 changelog="$debian_dir/changelog"
@@ -62,8 +76,8 @@ echo "DISTRIB=$DISTRIB RELEASE=$RELEASE CODENAME=$CODENAME"
 
 start_group "Install build dependencies"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y --no-install-recommends \
+run_as_sudo apt-get update -qq
+run_as_sudo apt-get install -y --no-install-recommends \
     build-essential debhelper fakeroot dpkg-dev devscripts gnupg
 end_group
 
