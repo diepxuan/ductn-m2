@@ -11,6 +11,7 @@
 *.sig
 
 pkg/
-src/dists/
-src/*.tar*
-src/*.deb
+dists/
+*_source.buildinfo
+*_source.changes
+*.dsc
