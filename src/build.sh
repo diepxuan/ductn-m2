@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# Build ductn-m2 — wrapper `m2` cho `ductn php:m2`.
+#
+# Script này cố tình gọn hơn build.sh của repo management/php-*:
+# wrapper không cần PHP, Microsoft ODBC hay add-apt-repository. Chỉ cần
+# debhelper để đóng gói một file shell duy nhất.
+set -euo pipefail
+
+error() { echo "::error::$*"; }
+start_group() { echo "::group::$*"; }
+end_group() { echo "::endgroup::"; }
+
+source_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+debian_dir="$source_dir/debian"
+changelog="$debian_dir/changelog"
+dists_dir="$source_dir/dists"
+
+# ── Xác định distro/codename ────────────────────────────────────────────────
+[[ -f /etc/os-release ]] && . /etc/os-release
+[[ -f /etc/lsb-release ]] && . /etc/lsb-release
+
+CODENAME=${CODENAME:-${DISTRIB_CODENAME:-}}
+CODENAME=${CODENAME:-${VERSION_CODENAME:-}}
+CODENAME=${CODENAME:-${UBUNTU_CODENAME:-}}
+
+DISTRIB=${DISTRIB:-${DISTRIB_ID:-}}
+DISTRIB=${DISTRIB:-${ID:-}}
+
+RELEASE=${RELEASE:-${DISTRIB_RELEASE:-}}
+RELEASE=${RELEASE:-${VERSION_ID:-}}
+
+CODENAME=$(echo "$CODENAME" | tr '[:upper:]' '[:lower:]')
+DISTRIB=$(echo "$DISTRIB" | tr '[:upper:]' '[:lower:]')
+RELEASE=$(echo "$RELEASE" | cut -d. -f1-2 | tr '[:upper:]' '[:lower:]')
+
+if [[ -z "$CODENAME" || -z "$DISTRIB" || -z "$RELEASE" ]]; then
+    error "Unable to determine distro/codename (DISTRIB=$DISTRIB RELEASE=$RELEASE CODENAME=$CODENAME)"
+    exit 1
+fi
+
+echo "DISTRIB=$DISTRIB RELEASE=$RELEASE CODENAME=$CODENAME"
+
+# ── Ghim version theo codename ─────────────────────────────────────────────
+# ĐÂY LÀ ĐIỂM SỬA QUAN TRỌNG.
+#
+# Trước đây wrapper nằm trong repo management và giữ version cố định
+# `1.0.0+ppa~1`. reprepro coi (package, version, codename) là khoá, nên khi
+# version không đổi nó bỏ qua:
+#   "Skipping inclusion of 'ductn-m2' '1.0.0+ppa~1' ... as it has already ..."
+# Kết quả: package chỉ vào được codename nào build lần đầu sau 2026-07-03,
+# còn lại (buster, bionic, jammy, noble, oracular, plucky) không bao giờ có.
+#
+# Nay version mang distro/codename giống mọi package khác trong PPA:
+#   ductn-m2 1.0.0+debian~12 / 1.0.0+ubuntu~24.04 ...
+# nên mỗi codename có bản riêng và reprepro không bỏ qua nữa.
+start_group "Update changelog version"
+base_version=$(head -n 1 "$changelog" | awk '{print $2}' | tr -d '()')
+base_version=${base_version%%+*}
+package_version="${base_version}+${DISTRIB}~${RELEASE}"
+
+echo "base_version=$base_version package_version=$package_version"
+
+current_version=$(dpkg-parsechangelog -l "$changelog" -S Version 2>/dev/null || echo "")
+if [[ "$package_version" == "$current_version" ]]; then
+    echo "Changelog already at $package_version; skipping."
+else
+    dch --package "ductn-m2" \
+        --newversion "$package_version" \
+        --distribution "$CODENAME" \
+        --force-bad-version \
+        -- "Build for $DISTRIB $RELEASE ($CODENAME)."
+fi
+
+head -n 5 "$changelog"
+end_group
+
+# ── Build ─────────────────────────────────────────────────────────────────
+start_group "Install build dependencies"
+export DEBIAN_FRONTEND=noninteractive
+sudo apt-get update -qq
+sudo apt-get install -y --no-install-recommends \
+    build-essential debhelper fakeroot dpkg-dev devscripts gnupg
+end_group
+
+start_group "GPG/SSH configuration"
+if [[ -n "${GPG_KEY:-}" ]] && ! gpg --list-secret-keys --with-colons 2>/dev/null | grep -q '^sec'; then
+    echo "$GPG_KEY====" | tr -d '\n' | fold -w 4 | sed '$ d' | tr -d '\n' | fold -w 76 | base64 -di |
+        gpg --batch --import || error "GPG import failed"
+fi
+gpg --list-secret-keys --keyid-format=long || true
+end_group
+
+start_group "Build binary and source package"
+cd "$source_dir"
+# --force-sign cần key; nếu không có key thì build không ký để vẫn ra .deb.
+if gpg --list-secret-keys --with-colons 2>/dev/null | grep -q '^sec'; then
+    dpkg-buildpackage --force-sign || dpkg-buildpackage --force-sign -d
+    dpkg-buildpackage --force-sign -S || dpkg-buildpackage --force-sign -S -d
+else
+    echo "No GPG secret key; building unsigned."
+    dpkg-buildpackage -us -uc || dpkg-buildpackage -us -uc -d
+fi
+end_group
+
+start_group "Move build artifacts"
+mkdir -p "$dists_dir"
+regex='.*(\.deb|\.ddeb|\.buildinfo|\.changes|\.dsc|\.tar\.xz|\.tar\.gz|\.tar\.[[:alpha:]]+)$'
+for dir in "$source_dir" "$(dirname "$source_dir")"; do
+    while read -r file; do
+        mv -vf "$dir/$file" "$dists_dir/"
+    done < <(ls "$dir" | grep -E "$regex" || true)
+done
+ls -la "$dists_dir"
+end_group
+
+# Không dput. Kênh publish là reprepro trong diepxuan/.github.
+start_group "Done"
+echo "Artifacts in $dists_dir. Publishing is handled by diepxuan/.github (reprepro)."
+end_group
