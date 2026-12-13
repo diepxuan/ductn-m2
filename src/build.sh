@@ -62,8 +62,8 @@ echo "DISTRIB=$DISTRIB RELEASE=$RELEASE CODENAME=$CODENAME"
 
 start_group "Install build dependencies"
 export DEBIAN_FRONTEND=noninteractive
-sudo apt-get update -qq
-sudo apt-get install -y --no-install-recommends \
+apt-get update -qq
+apt-get install -y --no-install-recommends \
     build-essential debhelper fakeroot dpkg-dev devscripts gnupg
 end_group
 
