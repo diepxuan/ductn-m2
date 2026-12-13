@@ -95,6 +95,8 @@ end_group
 #   ductn-m2 1.0.0+debian~12 / 1.0.0+ubuntu~24.04 ...
 # nên mỗi codename có bản riêng và reprepro không bỏ qua nữa.
 start_group "Update changelog version"
+# dch/doc-* resolve debian/changelog theo cwd, nên phải đứng trong source tree.
+cd "$source_dir"
 base_version=$(head -n 1 "$changelog" | awk '{print $2}' | tr -d '()')
 base_version=${base_version%%+*}
 PPA_RELEASE=${PPA_RELEASE:-$RELEASE}
