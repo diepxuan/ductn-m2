@@ -260,7 +260,17 @@ esac
 APT_EXTRA_OPTS=()
 if [[ "$UNTRUSTED_ARCHIVE" == "true" ]]; then
     echo "::warning::$CODENAME is EOL; apt index from archive.debian.org is old-signed, allowing unauthenticated fetch inside this throwaway build container only"
-    APT_EXTRA_OPTS=(-o Acquire::Check-Valid-Until=false -o APT::Get::AllowUnauthenticated=true)
+    # Cần CẢ BA: Check-Valid-Until (index cũ), AllowInsecureRepositories (cho
+    # update chấp nhận repo không ký) và AllowUnauthenticated (cho install
+    # dùng .deb từ repo đó). Thiếu AllowInsecureRepositories thì apt-get update
+    # vẫn fail "is not signed" và danh sách package rỗng — đã kiểm chứng:
+    #   thiếu  -> E: The repository ... is not signed / 0 package
+    #   đủ     -> 133 package resolve, cài build-essential được
+    APT_EXTRA_OPTS=(
+        -o Acquire::Check-Valid-Until=false
+        -o Acquire::AllowInsecureRepositories=true
+        -o APT::Get::AllowUnauthenticated=true
+    )
 fi
 
 run_as_sudo apt-get update -qq "${APT_EXTRA_OPTS[@]}" || true
