@@ -159,6 +159,28 @@ switch_debian_archive() {
         done
     fi
 
+    # Một số codename không có thư mục security trên archive (buster-security
+    # trả 404). Giữ dòng đó lại sẽ làm apt-get update fail và kéo theo toàn bộ
+    # bước cài dependency. Vô hiệu hoá nếu Release của nó không tồn tại.
+    local securl="http://archive.debian.org/debian-security/dists/$CODENAME-security/Release"
+    local seccode
+    if command -v curl >/dev/null 2>&1; then
+        seccode=$(curl -fs -o /dev/null -w '%{http_code}' "$securl" 2>/dev/null || true)
+    else
+        seccode=$( (exec 3<>"/dev/tcp/archive.debian.org/80" &&
+            printf 'HEAD /debian-security/dists/%s-security/Release HTTP/1.0\r\nHost: archive.debian.org\r\n\r\n' "$CODENAME" >&3 &&
+            head -n1 <&3) 2>/dev/null | grep -oE '[0-9]{3}' | head -n1 )
+    fi
+    if [[ "$seccode" != "200" ]]; then
+        echo "::warning::archive.debian.org has no $CODENAME-security (HTTP ${seccode:-?}); commenting those lines out"
+        for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+            [[ -f "$f" ]] || continue
+            run_as_sudo sed -i \
+                -e "/archive\\.debian\\.org\\/debian-security/d" \
+                "$f" || true
+        done
+    fi
+
     echo "--- sources sau khi đổi ---"
     grep -rhE '^(deb|URIs)' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null | head -20 || true
 }
