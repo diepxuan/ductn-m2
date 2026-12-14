@@ -237,8 +237,34 @@ maybe_switch_old_releases() {
 start_group "Install build dependencies"
 export DEBIAN_FRONTEND=noninteractive
 maybe_switch_old_releases
-run_as_sudo apt-get update -qq || true
-run_as_sudo apt-get install -y --no-install-recommends \
+
+# archive.debian.org ký index bằng key cũ của Debian (buster: 648ACFD622F3D138,
+# 0E98404D386FA1D9; bullseye: ...). Container debian:10/11 KHÔNG có các key đó
+# trong /usr/share/keyrings, nên apt báo:
+#   W: GPG error: ... NO_PUBKEY 648ACFD622F3D138
+# rồi bước install thất bại với thông báo khó hiểu:
+#   build-essential : Depends: libc6-dev but it is not going to be installed
+#   E: Unable to correct problems, you have held broken packages.
+#
+# apt-get update -qq nuốt mất phần W: nên nguyên nhân thật bị che.
+#
+# Với codename EOL ta KHÔNG cố lấy key mới (không còn trên keyserver tin cậy);
+# thay vào đó cho phép index không xác thực CHỈ trong container build dùng-một-
+# lần này. Đây không phải máy người dùng: .deb vẫn được ký lại bằng GPG của
+# DiepXuan trước khi vào PPA, và reprepro verify chữ ký đó.
+UNTRUSTED_ARCHIVE=false
+case "$CODENAME" in
+    buster|bullseye) UNTRUSTED_ARCHIVE=true ;;
+esac
+
+APT_EXTRA_OPTS=()
+if [[ "$UNTRUSTED_ARCHIVE" == "true" ]]; then
+    echo "::warning::$CODENAME is EOL; apt index from archive.debian.org is old-signed, allowing unauthenticated fetch inside this throwaway build container only"
+    APT_EXTRA_OPTS=(-o Acquire::Check-Valid-Until=false -o APT::Get::AllowUnauthenticated=true)
+fi
+
+run_as_sudo apt-get update -qq "${APT_EXTRA_OPTS[@]}" || true
+run_as_sudo apt-get install -y --no-install-recommends "${APT_EXTRA_OPTS[@]}" \
     build-essential debhelper fakeroot dpkg-dev devscripts gnupg
 end_group
 
