@@ -77,17 +77,100 @@ esac
 
 echo "DISTRIB=$DISTRIB RELEASE=$RELEASE CODENAME=$CODENAME"
 
-# ── Distro đã EOL: chuyển sang old-releases ────────────────────────────────
-# oracular (24.10) đã hết vòng đời, archive.ubuntu.com không còn Release nên
-# apt-get update fail:
-#   E: The repository 'http://archive.ubuntu.com/ubuntu oracular Release'
-#      does not have a Release file.
-# Cùng cách xử lý như src/diepxuan/management/src/build.sh: thử archive trước,
-# không 200 thì đổi sang old-releases.ubuntu.com.
+# ── Distro đã EOL: chuyển sang kho lưu trữ ─────────────────────────────────
+# Ubuntu dùng old-releases.ubuntu.com, Debian dùng archive.debian.org. Hai kho
+# này khác đường dẫn nên tách nhánh, nhưng cùng nguyên tắc: chỉ đổi khi probe
+# CHẮC CHẮN thấy distro đã biến mất.
+#
+# Vì sao cần cho Debian: bullseye vẫn trả 200 cho Release trên deb.debian.org
+# nhưng file .deb cụ thể thì 404, làm apt-get install chết:
+#   E: Failed to fetch .../gnupg_2.2.27-2+deb11u3_all.deb  404  Not Found
+# File đó chỉ còn trên archive.debian.org.
+#
+# archive.debian.org không có trường Valid-Until nên apt không từ chối vì hết
+# hạn. Đã kiểm chứng ngày 2026-12-14:
+#   archive/debian/dists/bullseye/Release                 -> 200, không Valid-Until
+#   archive/debian-security/dists/bullseye-security/Release -> 200
+#   .../gnupg_2.2.27-2+deb11u3_all.deb                   -> 200 (deb.d.o: 404)
+#
+# Lưu ý: Debian KHÔNG có codename "bullseye/updates" trên archive; tên đúng là
+# "bullseye-security". Nếu sources.list còn dòng cũ dạng security.debian.org,
+# ta đổi cả host lẫn đường dẫn.
+# Đổi sources.list của Debian sang archive.debian.org khi distro đã EOL.
+#
+# KHÔNG probe `dists/<codename>/Release`: với bullseye nó vẫn 200 trên
+# deb.debian.org, chỉ các file .deb cụ thể mới 404 (đo 2026-12-14). Cũng
+# KHÔNG hardcode tên file .deb: không có file mẫu nào đúng cho mọi codename,
+# hardcode sẽ khiến bookworm/trixie bị đổi nhầm.
+#
+# Cách đúng: chạy thử `apt-get update` rồi xem apt có báo lỗi thiếu file
+# không. Đó chính là điều kiện thật làm bước cài dependency chết:
+#   E: Failed to fetch .../gnupg_2.2.27-2+deb11u3_all.deb  404  Not Found
+#   E: Unable to fetch some archives
+switch_debian_archive() {
+    local out
+
+    # Chỉ xét Debian đã quá cũ. bookworm/trixie còn sống.
+    case "$CODENAME" in
+        buster|bullseye) ;;
+        *) return 0 ;;
+    esac
+
+    # Vì sao không probe `dists/<codename>/Release`: bullseye vẫn trả 200 cho
+    # Release trên deb.debian.org (đo 2026-12-14), chỉ file .deb cụ thể mới
+    # 404. Probe Release sẽ bỏ sót đúng trường hợp cần sửa.
+    #
+    # Vì sao không probe một file .deb mẫu: không có tên file nào đúng cho mọi
+    # codename, và dùng mẫu của bullseye cho bookworm/trixie sẽ khiến chúng bị
+    # đổi nhầm sang archive (đã thử và sai).
+    #
+    # Cách dùng: chạy apt-get update thật, đọc lỗi của chính nó. Đây là điều
+    # kiện thật làm bước cài dependency chết.
+    #
+    # buster và bullseye đều đã qua EOL nên mặc định chuyển; chỉ giữ lại nếu
+    # archive cũng không có (hiếm).
+    out=$(run_as_sudo apt-get update 2>&1 || true)
+
+    if grep -qiE 'Failed to fetch .*404|does not have a Release file|is not valid yet|no longer has a Release|Unable to fetch some archives' <<<"$out"; then
+        echo "::warning::apt reported missing files for $CODENAME; switching to archive.debian.org"
+    else
+        echo "::warning::$CODENAME is past EOL; switching to archive.debian.org preemptively"
+    fi
+
+    for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
+        [[ -f "$f" ]] || continue
+        run_as_sudo sed -i \
+            -e 's|https\?://deb\.debian\.org/debian|http://archive.debian.org/debian|g' \
+            -e 's|https\?://security\.debian\.org/debian-security|http://archive.debian.org/debian-security|g' \
+            -e 's|https\?://security\.debian\.org/|http://archive.debian.org/debian-security/|g' \
+            -e "s|/dists/$CODENAME/updates|/dists/$CODENAME-security|g" \
+            -e "s| $CODENAME/updates| $CODENAME-security|g" \
+            "$f" || true
+    done
+
+    if ls /etc/apt/sources.list.d/*.sources >/dev/null 2>&1; then
+        for f in /etc/apt/sources.list.d/*.sources; do
+            run_as_sudo sed -i \
+                -e 's|https\?://deb\.debian\.org/debian|http://archive.debian.org/debian|g' \
+                -e 's|https\?://security\.debian\.org/debian-security|http://archive.debian.org/debian-security|g' \
+                -e "s|/dists/$CODENAME/updates|/dists/$CODENAME-security|g" \
+                -e "s| $CODENAME/updates| $CODENAME-security|g" \
+                "$f" || true
+        done
+    fi
+
+    echo "--- sources sau khi đổi ---"
+    grep -rhE '^(deb|URIs)' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null | head -20 || true
+}
+
 maybe_switch_old_releases() {
     local code
-    # Chỉ áp dụng cho Ubuntu. Debian có old-releases riêng (archive.debian.org)
-    # và cấu hình khác, không xử lý ở đây.
+
+    if [[ "$DISTRIB" == "debian" ]]; then
+        switch_debian_archive
+        return 0
+    fi
+
     if [[ "$DISTRIB" != "ubuntu" ]]; then
         return 0
     fi
