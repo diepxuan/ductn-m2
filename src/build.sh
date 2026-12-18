@@ -137,14 +137,37 @@ switch_debian_archive() {
         echo "::warning::$CODENAME is past EOL; switching to archive.debian.org preemptively"
     fi
 
+    # Tên suite security KHÁC NHAU giữa các codename trên archive:
+    #   buster   -> buster/updates      (buster-security KHÔNG tồn tại: HTTP 404)
+    #   bullseye -> bullseye-security   (bullseye/updates KHÔNG tồn tại: HTTP 404)
+    # Đã đo 2026-12-18:
+    #   http://archive.debian.org/debian-security/dists/buster/updates/Release   -> 200
+    #   http://archive.debian.org/debian-security/dists/buster-security/Release  -> 404
+    #   http://archive.debian.org/debian-security/dists/bullseye/updates/Release -> 404
+    #   http://archive.debian.org/debian-security/dists/bullseye-security/Release -> 200
+    #
+    # Trước đây script luôn đổi sang "$CODENAME-security", nên buster thành
+    # buster-security -> 404 -> đoạn dưới xoá luôn dòng security, mất bản
+    # libc6-dev trong buster/updates (2.28-10+deb10u4) mà buster main (deb10u1)
+    # không có. Kết quả: apt báo
+    #   build-essential : Depends: libc6-dev but it is not going to be installed
+    #   E: Unable to correct problems, you have held broken packages.
+    # Đã tái lập bằng podman debian:10; giữ đúng suite thì cài được.
+    case "$CODENAME" in
+        buster) SENDSEC_SUITE="$CODENAME/updates" ;;
+        *)      SENDSEC_SUITE="$CODENAME-security" ;;
+    esac
+
     for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
         [[ -f "$f" ]] || continue
         run_as_sudo sed -i \
             -e 's|https\?://deb\.debian\.org/debian|http://archive.debian.org/debian|g' \
             -e 's|https\?://security\.debian\.org/debian-security|http://archive.debian.org/debian-security|g' \
             -e 's|https\?://security\.debian\.org/|http://archive.debian.org/debian-security/|g' \
-            -e "s|/dists/$CODENAME/updates|/dists/$CODENAME-security|g" \
-            -e "s| $CODENAME/updates| $CODENAME-security|g" \
+            -e "s|/dists/$CODENAME/updates|/dists/$SENDSEC_SUITE|g" \
+            -e "s|/dists/$CODENAME-security|/dists/$SENDSEC_SUITE|g" \
+            -e "s| $CODENAME/updates| $SENDSEC_SUITE|g" \
+            -e "s| $CODENAME-security| $SENDSEC_SUITE|g" \
             "$f" || true
     done
 
@@ -153,8 +176,10 @@ switch_debian_archive() {
             run_as_sudo sed -i \
                 -e 's|https\?://deb\.debian\.org/debian|http://archive.debian.org/debian|g' \
                 -e 's|https\?://security\.debian\.org/debian-security|http://archive.debian.org/debian-security|g' \
-                -e "s|/dists/$CODENAME/updates|/dists/$CODENAME-security|g" \
-                -e "s| $CODENAME/updates| $CODENAME-security|g" \
+                -e "s|/dists/$CODENAME/updates|/dists/$SENDSEC_SUITE|g" \
+                -e "s|/dists/$CODENAME-security|/dists/$SENDSEC_SUITE|g" \
+                -e "s| $CODENAME/updates| $SENDSEC_SUITE|g" \
+                -e "s| $CODENAME-security| $SENDSEC_SUITE|g" \
                 "$f" || true
         done
     fi
@@ -162,17 +187,17 @@ switch_debian_archive() {
     # Một số codename không có thư mục security trên archive (buster-security
     # trả 404). Giữ dòng đó lại sẽ làm apt-get update fail và kéo theo toàn bộ
     # bước cài dependency. Vô hiệu hoá nếu Release của nó không tồn tại.
-    local securl="http://archive.debian.org/debian-security/dists/$CODENAME-security/Release"
+    local securl="http://archive.debian.org/debian-security/dists/$SENDSEC_SUITE/Release"
     local seccode
     if command -v curl >/dev/null 2>&1; then
         seccode=$(curl -fs -o /dev/null -w '%{http_code}' "$securl" 2>/dev/null || true)
     else
         seccode=$( (exec 3<>"/dev/tcp/archive.debian.org/80" &&
-            printf 'HEAD /debian-security/dists/%s-security/Release HTTP/1.0\r\nHost: archive.debian.org\r\n\r\n' "$CODENAME" >&3 &&
+            printf 'HEAD /debian-security/dists/%s/Release HTTP/1.0\r\nHost: archive.debian.org\r\n\r\n' "$SENDSEC_SUITE" >&3 &&
             head -n1 <&3) 2>/dev/null | grep -oE '[0-9]{3}' | head -n1 )
     fi
     if [[ "$seccode" != "200" ]]; then
-        echo "::warning::archive.debian.org has no $CODENAME-security (HTTP ${seccode:-?}); commenting those lines out"
+        echo "::warning::archive.debian.org has no $SENDSEC_SUITE (HTTP ${seccode:-?}); commenting those lines out"
         for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
             [[ -f "$f" ]] || continue
             run_as_sudo sed -i \
