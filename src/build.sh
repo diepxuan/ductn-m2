@@ -352,9 +352,31 @@ fi
 # hạn cho bản build trong CI — đây là pattern của diepxuan/diepxuan-archive-keyring.
 KEYS=$(gpg --list-secret-keys --keyid-format=long 2>/dev/null | awk '/sec/{print $2}' | cut -d'/' -f2)
 for KEY in $KEYS; do
-    for script in "key 1\nexpire\n0\nsave" "expire\n0\nsave" "trust\n5\nsave"; do
-        printf '%b\n' "$script" | gpg --batch --command-fd 0 --edit-key "$KEY" >/dev/null 2>&1 || true
-    done
+    # `expire 0 / save` KHÔNG phải no-op: nó ký lại binding (uid self-sig 0x13 +
+    # subkey binding 0x18) theo thời gian HIỆN TẠI. APT Debian 13 dùng sqv
+    # (Sequoia), đòi binding phải có hiệu lực TẠI thời điểm chữ ký InRelease:
+    #   Signing key on C8BD5D6C... is not bound:
+    #     No binding signature at time 2026-12-14T03:19:15Z
+    # Vì vậy ký lại tại mốc CỐ ĐỊNH = max(uid binding, created+1) để key giữ
+    # nguyên binding qua mọi lần build. Sớm hơn uid binding thì gpg từ chối;
+    # bằng đúng thời điểm tạo key thì gpg báo `Time conflict`.
+    target_ts=$(gpg --with-colons --list-secret-keys "$KEY" 2>/dev/null |
+        awk -F: '
+          $1 == "sec" || $1 == "ssb" { if ($6 + 1 > t) t = $6 + 1 }
+          $1 == "uid" { if ($6 > t) t = $6 }
+          END { print t }
+        ')
+
+    if [ -n "$target_ts" ]; then
+        echo "Ký lại expire tại mốc ổn định: $target_ts"
+        for script in "key 1\nexpire\n0\nsave" "expire\n0\nsave"; do
+            printf '%b\n' "$script" |
+                gpg --batch --faked-system-time "${target_ts}!" --command-fd 0 --edit-key "$KEY" >/dev/null 2>&1 || true
+        done
+    fi
+
+    printf '%b\n' "trust\n5\nsave" |
+        gpg --batch --command-fd 0 --edit-key "$KEY" >/dev/null 2>&1 || true
 done
 
 gpg --list-secret-keys --keyid-format=long || true
